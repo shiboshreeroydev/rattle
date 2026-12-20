@@ -1,0 +1,33 @@
+Rattle Turbo - Fork Upgrade v4.0.0 - MANIFEST
+Fork: shiboshreeroydev/rattle (fork of anthropics/rattle)
+Pinned upstream commit: 3237c1496bb7566637d2bacf51c67d8c984d4e56 (Initial release, Apache-2.0)
+Date: 2026-12-20
+
+Files to ADD to the fork (fork-relative paths). Purely additive:
+no upstream file (AGENTS.md, CLAUDE.md, LICENSE, NOTICE, README.md,
+antt/, rattle/, skills/, x86-model/) is modified or overwritten.
+
+SHA-256                                                              Bytes  Path
+da44d5882520d198813e1e73104361c5350a7e1d5fe29deaee59b26acba65b1b      3363  .github/workflows/turbo-ci.yml
+fe5ce035b732a48ca867cd74dcb738781e59538eed3ea019c2308a8b4325307f      2768  CHANGELOG-TURBO.md
+b8fffbd9463fa056ea608051ea274d2d0dfdcaa24da113615fd59a5f2198228f      7194  TURBO.md
+79ba31938c49e98ed0934bd03af71cea360bf1e086b7bcd9a45ecff75fd3d13a      1131  turbo/README.md
+92daceb196f10f5ae1e3444efb2a209a08ba6ee0cc1994f5320818f04312394d       270  turbo/__init__.py
+2a98b225208cdab14a6b83554e233e404b3aa5779e8d437b58108a802a286c57       350  turbo/__main__.py
+f9939f70b619da9482211ab0a545a2b14797fcd70e17d51ca7c8b9c2d2663049      1671  turbo/assets/rattle-turbo-logo.svg
+2554f3ef3ad1ce04bd96a68b8307ea39fc5e3c2d0e3e0efa574f3c9c84fabc42     68066  turbo/rattle_turbo.py
+cce4ab520276ac2d37b855cf5204cc17458f06c0a2836e85809bf2c24b4bfbd4       367  turbo/run-turbo-windows.bat
+51ac37692d4637c06cfde586bee8840962c6dd2c780bfd4680b13d83e7ab378e     13861  turbo/tests/test_rattle_turbo.py
+240c5bb9bb28fc3f4b744b00a497f6194bdfaaa56a8b683bfcb00c3824d92c40       975  turbo/upstream.lock.json
+
+Listed files: 11   Total bytes (listed): 100016
+Plus this MANIFEST.txt itself (its own SHA-256 cannot list itself;
+verify it via the zip SHA-256 reported at delivery).
+Total files to upload including MANIFEST.txt: 12
+
+Upload: add these paths at the fork root, preserving folders
+(.github/workflows/, turbo/, turbo/tests/, turbo/assets/).
+Then verify: python3 turbo/rattle_turbo.py doctor
+             python3 turbo/rattle_turbo.py upstream-status
+             python3 turbo/rattle_turbo.py selftest
+             python3 -m unittest discover -s turbo/tests -v
