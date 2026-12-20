@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # Copyright 2026 Shiboshree Roy
 # SPDX-License-Identifier: Apache-2.0
-"""Rattle Turbo - Fork Upgrade v4.0.0 developer/performance layer.
+"""Rattle Turbo - Fork Upgrade v5.0.0 "Upstream-PR-Ready" layer.
 
 This is the additive Turbo layer inside the GitHub fork
 shiboshreeroydev/rattle of anthropics/rattle. It lives in turbo/ at the
@@ -36,6 +36,24 @@ advanced instead:
   report         Single-file HTML dashboard (doctor/audit/cache/bench/
                  contracts), inline CSS, no external assets.
   watch          Poll for file changes, print the incremental plan.
+  pr-ready       Upstream-PR scorecard: proves the diff vs the pinned
+                 upstream commit is additive-only, secret-scans the layer,
+                 checks license/tests/CI; can write a PR description.
+  security-scan  Hardcoded-secret + dangerous-call scan (file:line only,
+                 never values). Exit 0 = clean, 1 = findings.
+  explain        Project map: layout, core dirs, file-type counts,
+                 where things live, first commands.
+  sync-status    Fork ahead/behind vs pin + upstream remote (offline,
+                 prints sync commands, never executes them).
+  bench-self     Measured fingerprint cold/warm + contracts scan on a
+                 generated fixture. Real numbers, labelled as fixture.
+  ai-scaffold    Template-based Rattle .rt starter with contract stubs
+                 (offline, deterministic, NO LLM). Never overwrites
+                 without --force.
+  ai-contracts   List functions missing contracts + stub blocks an AI
+                 agent/human can fill (heuristic scan, labelled).
+  ai-explain     Explain one .rt file: functions, contracts, imports.
+  lint-rt        .rt style/quality lint with file:line findings.
   version        Print version.
 
 Works on Windows and Linux. The Rattle compiler itself targets x86-64 Linux
@@ -61,8 +79,8 @@ import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
-VERSION = "4.0.0"
-EDITION = "Fork Upgrade v4.0.0"
+VERSION = "5.0.0"
+EDITION = "Fork Upgrade v5.0.0"
 FORK_REPO = "shiboshreeroydev/rattle"
 UPSTREAM_REPO = "anthropics/rattle"
 PINNED_COMMIT = "3237c1496bb7566637d2bacf51c67d8c984d4e56"
@@ -320,8 +338,9 @@ def area_of(path: str) -> str:
     p = path.replace("\\", "/")
     if p.startswith("./"):
         p = p[2:]
-    if p.startswith(("turbo/", "tools/turbo/", ".github/workflows/turbo")) or p in (
+    if p.startswith(("turbo/", "tools/turbo/", ".github/")) or p in (
             "TURBO.md", "CHANGELOG-TURBO.md", "MANIFEST.txt",
+            "CONTRIBUTING-TURBO.md", "UPLOAD-MANIFEST.txt",
             "run-turbo-windows.bat", "Makefile.turbo", "turbo.mk",
             "docs/ADVANCED.md", "assets/rattle-turbo-logo.svg"):
         return "turbo"
@@ -486,6 +505,7 @@ def fingerprint(root: Path, jobs: int = 0, use_cache: bool = True) -> dict:
     to_hash: list[tuple[str, Path, int, int]] = []
     hits = 0
     total_bytes = 0
+    hashed_bytes = 0
     for rel, p in entries:
         try:
             st = p.stat()
@@ -498,6 +518,7 @@ def fingerprint(root: Path, jobs: int = 0, use_cache: bool = True) -> dict:
             hits += 1
         else:
             to_hash.append((rel, p, st.st_size, st.st_mtime_ns))
+            hashed_bytes += st.st_size
 
     def work(item):
         rel, p, size, mtime_ns = item
@@ -528,6 +549,9 @@ def fingerprint(root: Path, jobs: int = 0, use_cache: bool = True) -> dict:
         "root": str(root), "files": len(results), "bytes": total_bytes,
         "mb": round(total_bytes / 1e6, 3), "jobs": jobs,
         "cache_hits": hits, "hashed": len(to_hash),
+        "hashed_bytes": hashed_bytes,
+        "cache_hit_rate": round(hits / len(results), 4) if results else None,
+        "cache_key": "path+size+mtime_ns (unchanged files skip hashing)", 
         "seconds": round(elapsed, 4),
         "files_per_second": round(len(results) / elapsed) if elapsed > 0 else None,
         "tree_digest": digest.hexdigest(),
@@ -573,7 +597,7 @@ def run_checks(checks: list[tuple[str, str]], jobs: int = 0, fail_fast: bool = F
         name, cmd = item
         start = time.perf_counter()
         try:
-            r = subprocess.run(cmd, shell=True, capture_output=True, text=True,
+            r = subprocess.run(cmd, shell=True, capture_output=True, text=True,  # turbo-security: allow shell-true -- user-supplied local check command, documented in TURBO.md
                                timeout=3600, cwd=str(cwd) if cwd else None)
             return {"name": name, "command": cmd, "exit_code": r.returncode,
                     "seconds": round(time.perf_counter() - start, 4),
@@ -644,7 +668,7 @@ def bench_stats(times: list[float]) -> dict:
 def bench(command: str, runs: int = 5, warmup: int = 1, cwd: Path | None = None) -> dict:
     def once() -> float:
         t0 = time.perf_counter()
-        r = subprocess.run(command, shell=True, capture_output=True, text=True,
+        r = subprocess.run(command, shell=True, capture_output=True, text=True,  # turbo-security: allow shell-true -- user-supplied local bench command, documented in TURBO.md
                            cwd=str(cwd) if cwd else None)
         dt = time.perf_counter() - t0
         if r.returncode != 0:
@@ -865,6 +889,8 @@ def contracts(root: Path) -> dict:
 
 def cmd_contracts(args) -> int:
     root = find_root(Path(args.root) if args.root else None)
+    if getattr(args, "suggest", False):
+        return _emit_ai_contracts(root, args)
     data = contracts(root)
     cov = data["contract_coverage"]
     lines = [f"Rattle Turbo contracts: {data['files']} .rt files, "
@@ -1186,7 +1212,7 @@ def cmd_watch(args) -> int:
 
 
 # --------------------------------------------------------------------------
-# upstream-status / selftest / quickstart (Fork Upgrade v4.0.0, new)
+# upstream-status / selftest / quickstart (Fork Upgrade v4.0.0)
 # --------------------------------------------------------------------------
 
 def load_lock(root: Path) -> tuple[dict, Path | None]:
@@ -1311,6 +1337,14 @@ def selftest(root: Path | None = None) -> dict:
         (fx / "rattle" / "examples" / "hello").mkdir(parents=True)
         (fx / "rattle" / "examples" / "hello" / "main.rt").write_text(
             "fn main() requires true ensures true { }\n", encoding="utf-8")
+        (fx / "LICENSE").write_text("Apache-2.0 fixture\n", encoding="utf-8")
+        (fx / "NOTICE").write_text("fixture\n", encoding="utf-8")
+        (fx / "TURBO.md").write_text("# fixture\n", encoding="utf-8")
+        (fx / "turbo" / "tests").mkdir()
+        (fx / "turbo" / "tests" / "test_fixture.py").write_text(
+            "# fixture\n", encoding="utf-8")
+        (fx / "turbo" / "__init__.py").write_text(
+            f'__version__ = "{VERSION}"\n', encoding="utf-8")
         (fx / "rattle" / "BUILD.bazel").write_text(
             'rattle_library(name = "hello", deps = ["//library/std"])\n',
             encoding="utf-8")
@@ -1339,6 +1373,27 @@ def selftest(root: Path | None = None) -> dict:
                lambda: f"{len(doctor(fx)['checks'])} checks")
         record("bench-stats",
                lambda: f"median {bench_stats([0.1, 0.2, 0.3])['median']}s")
+        record("security-scan-fixture",
+               lambda: "clean" if security_scan(fx)["ok"]
+               else (_ for _ in ()).throw(AssertionError("scan findings")))
+        record("explain-fixture",
+               lambda: f"{explain(fx)['total_files']} files mapped")
+        record("sync-status-fixture",
+               lambda: sync_status(fx)["relation"])
+        record("pr-ready-fixture",
+               lambda: pr_ready(fx)["verdict"])
+        record("ai-scaffold-fixture",
+               lambda: "requires" if "requires" in ai_scaffold(
+                   "safe_divide", "divide safely")["content"]
+               else (_ for _ in ()).throw(AssertionError("scaffold")))
+        record("ai-contracts-fixture",
+               lambda: f"{ai_contracts(fx)['missing_count']} missing-contract fn")
+        record("ai-explain-fixture",
+               lambda: f"{ai_explain(fx / 'rattle' / 'examples' / 'hello' / 'main.rt')['function_count']} fn explained")
+        record("lint-rt-fixture",
+               lambda: f"{lint_rt(fx)['finding_count']} lint findings")
+        record("bench-self-fixture",
+               lambda: f"warm {bench_self(files=40)['fingerprint_warm']['cache_hits']} cache hits")
     failed = [c for c in checks if c["status"] != "PASS"]
     return {"tool": "rattle-turbo", "version": VERSION, "edition": EDITION,
             "checks": checks, "passed": len(checks) - len(failed),
@@ -1369,6 +1424,9 @@ def quickstart(root: Path) -> dict:
         "turbo_commands": [
             "python3 turbo/rattle_turbo.py doctor",
             "python3 turbo/rattle_turbo.py upstream-status",
+            "python3 turbo/rattle_turbo.py explain",
+            "python3 turbo/rattle_turbo.py pr-ready",
+            "python3 turbo/rattle_turbo.py security-scan",
             "python3 turbo/rattle_turbo.py selftest",
             "python3 -m unittest discover -s turbo/tests -v",
             "python3 turbo/rattle_turbo.py plan --files README.md",
@@ -1411,6 +1469,962 @@ def cmd_quickstart(args) -> int:
     return 0
 
 
+
+# --------------------------------------------------------------------------
+# v5.0.0 "Upstream-PR-Ready": security-scan / pr-ready / explain /
+# sync-status / bench-self
+#
+# Design notes (so the self-scan is genuinely clean, not gamed):
+# - Dangerous-call patterns are assembled from fragments, so this file
+#   does not itself contain the literal trigger text it searches for.
+# - The two intentional shell invocations (check/bench run commands the
+#   *user* typed, locally) carry an explicit allow comment on the same
+#   line; the scanner counts them as "allowed" and reports the count.
+#   Nothing else is allowlisted.
+# - Secret findings report file:line + pattern name only, never values.
+# --------------------------------------------------------------------------
+
+UPSTREAM_ROOT_FILES = {"AGENTS.md", "CLAUDE.md", "LICENSE", "NOTICE",
+                       "README.md"}
+UPSTREAM_DIRS = ("antt/", "rattle/", "x86-model/", "skills/")
+ALLOW_MARKER = "turbo-security: allow"
+
+# Extra secret shapes beyond SECRET_PATTERNS (audit). Fragments are
+# concatenated so the definitions do not match themselves.
+EXTRA_SECRET_PATTERNS = [
+    ("openai-style-key", re.compile(r"\bsk-" + r"[A-Za-z0-9]{20,}\b")),
+    ("slack-token", re.compile(r"\bxox" + r"[baprs]-[A-Za-z0-9-]{10,}\b")),
+    ("aws-secret-assignment", re.compile(
+        r"(?i)aws[_-]?secret[_-]?access[_-]?key\s*[:=]\s*['\"][^'\"]{16,}['\"]")),
+    ("jwt", re.compile(r"\beyJ" + r"[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{5,}\b")),
+]
+# Dangerous Python calls. Fragment-built; see design notes above.
+DANGEROUS_PATTERNS = [
+    ("eval-call", re.compile(r"\bev" + r"al\s*\(")),
+    ("exec-call", re.compile(r"\bex" + r"ec\s*\(")),
+    ("os-system", re.compile(r"\bos\.sys" + r"tem\s*\(")),
+    ("shell-true", re.compile(r"shell" + r"\s*=\s*True")),
+    ("pickle-loads", re.compile(r"\bpick" + r"le\.loads?\s*\(")),
+    ("marshal-loads", re.compile(r"\bmarsh" + r"al\.loads?\s*\(")),
+    ("yaml-unsafe-load", re.compile(r"\byaml\.load\s*\((?![^)]*SafeLoader)")),
+]
+_SCAN_TEXT_EXTS = {".py", ".md", ".txt", ".json", ".yml", ".yaml", ".toml",
+                   ".cfg", ".ini", ".sh", ".bat", ".rt", ".rs", ".lean",
+                   ".bazel", ".bzl", ""}
+
+
+def security_scan(root: Path, scope: str = "turbo",
+                  max_files: int = 20000,
+                  max_file_bytes: int = 2_000_000) -> dict:
+    """Scan for hardcoded secrets + dangerous calls. File:line only.
+
+    scope="turbo" scans <root>/turbo (falling back to root if there is no
+    turbo/ dir, e.g. scanning the layer package itself); scope="root"
+    scans the whole tree, bounded by max_files. Dangerous-call patterns
+    apply to .py files; secret patterns to text files. A line carrying
+    the allow marker is counted as allowed, not a finding.
+    Exit-code semantics (CLI): 0 = clean, 1 = findings present.
+    """
+    root = Path(root)
+    base = root / "turbo" if scope == "turbo" and (root / "turbo").is_dir() else root
+    findings: list[dict] = []
+    allowed = scanned = seen = 0
+    truncated = False
+    for rel, path in iter_files(base):
+        seen += 1
+        if seen > max_files:
+            truncated = True
+            break
+        display = path.relative_to(root).as_posix() if _is_within(path, root) else rel
+        if path.name.startswith(".env") and path.name != ".env.example":
+            findings.append({"file": display, "line": 0,
+                             "pattern": "env-file-present",
+                             "category": "secret"})
+            continue
+        if path.suffix.lower() not in _SCAN_TEXT_EXTS:
+            continue
+        try:
+            if path.stat().st_size > max_file_bytes:
+                continue
+            text = path.read_text(encoding="utf-8", errors="strict")
+        except (OSError, UnicodeDecodeError):
+            continue
+        scanned += 1
+        is_py = path.suffix.lower() == ".py"
+        for lineno, line in enumerate(text.splitlines(), 1):
+            pats = [(n, p, "secret") for n, p in SECRET_PATTERNS]
+            pats += [(n, p, "secret") for n, p in EXTRA_SECRET_PATTERNS]
+            if is_py:
+                pats += [(n, p, "dangerous-call") for n, p in DANGEROUS_PATTERNS]
+            for name, pat, category in pats:
+                if pat.search(line):
+                    if ALLOW_MARKER in line:
+                        allowed += 1
+                    else:
+                        findings.append({"file": display, "line": lineno,
+                                         "pattern": name,
+                                         "category": category})
+    return {
+        "tool": "rattle-turbo", "version": VERSION, "edition": EDITION,
+        "root": str(root), "scope": scope, "scan_base": str(base),
+        "files_seen": seen, "files_scanned": scanned,
+        "truncated": truncated, "max_files": max_files,
+        "findings": findings, "finding_count": len(findings),
+        "allowed_count": allowed, "ok": not findings,
+        "note": ("file:line + pattern name only; secret values are never "
+                 "printed. Allowlisted lines carry an explicit "
+                 f"'{ALLOW_MARKER}' comment and are counted, not hidden."),
+    }
+
+
+def _is_within(path: Path, root: Path) -> bool:
+    try:
+        Path(path).resolve().relative_to(Path(root).resolve())
+        return True
+    except Exception:
+        return False
+
+
+def cmd_security_scan(args) -> int:
+    root = find_root(Path(args.root) if args.root else None)
+    data = security_scan(root, scope=args.scope, max_files=args.max_files)
+    lines = [f"Rattle Turbo {VERSION} ({EDITION}) - security-scan "
+             f"(scope={data['scope']})",
+             f"Scanned {data['files_scanned']} text files under "
+             f"{data['scan_base']}"
+             + (" (TRUNCATED at max-files bound)" if data["truncated"] else ""),
+             f"Findings: {data['finding_count']}   "
+             f"Explicitly allowed lines: {data['allowed_count']}"]
+    lines += [f"  [{f['category']}] {f['file']}:{f['line']} [{f['pattern']}]"
+              for f in data["findings"][:50]]
+    lines.append("CLEAN - no hardcoded secrets or dangerous calls found."
+                 if data["ok"] else
+                 "FINDINGS PRESENT - review each file:line above.")
+    lines.append(data["note"])
+    lines.append("Exit code: 0 = clean, 1 = findings.")
+    emit(data, args.json, "\n".join(lines))
+    return 0 if data["ok"] else 1
+
+
+def _git_lines(root: Path, *argv: str) -> list[str] | None:
+    if not shutil.which("git"):
+        return None
+    try:
+        r = subprocess.run(["git", "-C", str(root), *argv],
+                           capture_output=True, text=True, timeout=30)
+        if r.returncode != 0:
+            return None
+        return [l for l in r.stdout.splitlines() if l.strip()]
+    except Exception:
+        return None
+
+
+def _git_ok(root: Path, *argv: str) -> bool:
+    if not shutil.which("git"):
+        return False
+    try:
+        r = subprocess.run(["git", "-C", str(root), *argv],
+                           capture_output=True, text=True, timeout=15)
+        return r.returncode == 0
+    except Exception:
+        return False
+
+
+def is_upstream_path(path: str) -> bool:
+    p = path.replace("\\", "/").lstrip("./")
+    return p in UPSTREAM_ROOT_FILES or p.startswith(UPSTREAM_DIRS)
+
+
+def classify_additive(entries: list[tuple[str, str]]) -> dict:
+    """Pure classifier for (git-status, path) pairs vs the upstream pin.
+
+    Added files outside upstream paths = the additive layer (OK).
+    Anything added/modified/deleted/renamed inside an upstream path =
+    a core violation (FAIL). Modifying fork-layer files is normal
+    development (info, not a violation).
+    """
+    added_layer, violations, layer_changes = [], [], []
+    for status, path in entries:
+        code = status.strip()[:1].upper()
+        if code in ("A", "?"):
+            (violations if is_upstream_path(path) else added_layer).append(path)
+        elif code in ("M", "D", "R", "T", "C"):
+            (violations if is_upstream_path(path) else layer_changes).append(path)
+    return {"added_layer_files": sorted(set(added_layer)),
+            "core_violations": sorted(set(violations)),
+            "layer_changes": sorted(set(layer_changes)),
+            "additive_only": not violations}
+
+
+def _diff_entries(root: Path, pinned: str) -> tuple[list[tuple[str, str]] | None, str]:
+    """Name-status vs pinned commit + working tree. (None, reason) when
+    git or the pinned object is unavailable - caller reports WARN."""
+    if not shutil.which("git"):
+        return None, "git not found"
+    if not _git_ok(root, "rev-parse", "--git-dir"):
+        return None, "not a git checkout"
+    if not _git_ok(root, "cat-file", "-e", f"{pinned}^{{commit}}"):
+        return None, (f"pinned commit {pinned[:12]} not in local git "
+                      "objects (fetch upstream to prove the diff)")
+    entries: list[tuple[str, str]] = []
+    for argv in (("diff", "--name-status", pinned, "HEAD"),
+                 ("diff", "--name-status", "HEAD")):
+        for line in _git_lines(root, *argv) or []:
+            parts = line.split("\t")
+            if len(parts) >= 2:
+                entries.append((parts[0], parts[-1]))
+                if parts[0].startswith("R") and len(parts) >= 3:
+                    entries.append(("D", parts[1]))
+    for line in _git_lines(root, "ls-files", "--others",
+                           "--exclude-standard") or []:
+        entries.append(("?", line.strip()))
+    return entries, "git diff vs pinned commit + working tree"
+
+
+def pr_ready(root: Path) -> dict:
+    """Upstream-PR readiness scorecard. Offline; modifies nothing.
+
+    Verdict: READY (no FAIL, additive proven), READY-WITH-WARNINGS (no
+    FAIL, some checks unprovable offline), NOT-READY (a FAIL exists).
+    Whether Anthropic merges anything is Anthropic's decision; this
+    only proves the change is additive, clean, and tested locally.
+    """
+    root = Path(root)
+    lock, lock_path = load_lock(root)
+    pinned = lock.get("commit") or PINNED_COMMIT
+    checks: list[dict] = []
+
+    def check(name, status, detail):
+        checks.append({"name": name, "status": status, "detail": detail})
+
+    entries, how = _diff_entries(root, pinned)
+    classified = None
+    if entries is None:
+        check("additive-only-diff", "WARN",
+              f"cannot prove offline: {how}. Not counted as PASS.")
+    else:
+        classified = classify_additive(entries)
+        if classified["core_violations"]:
+            check("additive-only-diff", "FAIL",
+                  "upstream core paths touched: "
+                  + ", ".join(classified["core_violations"][:10]))
+        else:
+            check("additive-only-diff", "PASS",
+                  f"{how}: {len(classified['added_layer_files'])} added "
+                  "layer files, 0 upstream core paths touched")
+    scan = security_scan(root, scope="turbo")
+    check("security-scan", "PASS" if scan["ok"] else "FAIL",
+          f"{scan['finding_count']} findings in turbo layer "
+          f"({scan['allowed_count']} explicitly allowed lines, "
+          f"{scan['files_scanned']} files scanned)")
+    has_license = (root / "LICENSE").is_file()
+    has_notice = (root / "NOTICE").is_file()
+    if has_license and has_notice:
+        check("license-notice", "PASS", "LICENSE + NOTICE present at root")
+    else:
+        check("license-notice", "WARN",
+              "LICENSE/NOTICE not both at this root (expected in the "
+              "additive-only package dir; present in the full fork)")
+    test_files = sorted((root / "turbo" / "tests").glob("test_*.py")) \
+        if (root / "turbo" / "tests").is_dir() else []
+    check("tests-present", "PASS" if test_files else "FAIL",
+          f"{len(test_files)} test file(s) under turbo/tests/"
+          if test_files else "no turbo/tests/test_*.py found")
+    check("ci-workflow",
+          "PASS" if (root / ".github" / "workflows" / "turbo-ci.yml").is_file()
+          else "WARN",
+          ".github/workflows/turbo-ci.yml"
+          if (root / ".github" / "workflows" / "turbo-ci.yml").is_file()
+          else "turbo CI workflow not found at this root")
+    core = core_status(root)
+    check("core-dirs", "PASS" if all(core.values()) else "WARN",
+          ", ".join(f"{d}/={'present' if ok else 'MISSING'}"
+                    for d, ok in core.items())
+          + ("" if all(core.values()) else
+             " (additive package dir; run in full fork for PASS)"))
+    check("upstream-lock",
+          "PASS" if lock_path and pinned == PINNED_COMMIT else "WARN",
+          f"pin {pinned[:12]} via {lock_path or 'built-in default'}")
+    init_py = root / "turbo" / "__init__.py"
+    version_ok = init_py.is_file() and VERSION in init_py.read_text(
+        encoding="utf-8", errors="ignore")
+    check("version-consistency", "PASS" if version_ok else "WARN",
+          f"turbo/__init__.py declares {VERSION}" if version_ok
+          else f"could not confirm {VERSION} in turbo/__init__.py")
+    check("turbo-docs",
+          "PASS" if (root / "TURBO.md").is_file() else "WARN",
+          "TURBO.md at root" if (root / "TURBO.md").is_file()
+          else "TURBO.md not at this root")
+    fails = [c for c in checks if c["status"] == "FAIL"]
+    warns = [c for c in checks if c["status"] == "WARN"]
+    verdict = ("NOT-READY" if fails else
+               "READY-WITH-WARNINGS" if warns else "READY")
+    return {
+        "tool": "rattle-turbo", "version": VERSION, "edition": EDITION,
+        "root": str(root), "fork": FORK_REPO, "based_on": UPSTREAM_REPO,
+        "pinned_commit": pinned, "checks": checks,
+        "pass": len(checks) - len(fails) - len(warns),
+        "warn": len(warns), "fail": len(fails), "verdict": verdict,
+        "classified_diff": classified,
+        "security": {"finding_count": scan["finding_count"],
+                     "allowed_count": scan["allowed_count"]},
+        "network_used": False,
+        "note": ("Local readiness only. Merging is upstream maintainers' "
+                 "decision; no endorsement is claimed or implied."),
+    }
+
+
+def pr_body(root: Path, data: dict | None = None) -> str:
+    """Professional upstream PR description with real local evidence."""
+    data = data or pr_ready(root)
+    st = selftest()
+    check_lines = "\n".join(
+        f"- [{c['status']}] {c['name']}: {c['detail']}"
+        for c in data["checks"])
+    return f"""# Rattle Turbo: additive developer-workflow layer (zero-dependency)
+
+## Summary
+
+This PR proposes **Rattle Turbo v{VERSION}**, a purely additive
+developer-workflow layer in `turbo/` (plus `TURBO.md`, CI, and GitHub
+templates). It does not modify the verified compiler, AnTT, the x86
+model, or any existing upstream file.
+
+Author: **Shiboshree Roy** (@shiboshreeroydev, Qodora Software Solution
+Service Ltd., Bangladesh), developed in the fork
+https://github.com/{FORK_REPO} against pinned upstream commit
+`{data['pinned_commit']}`.
+
+## What it adds
+
+- `doctor` / `explain` / `quickstart` — readiness + project map for new
+  contributors (PASS/WARN/FAIL, no compiler build attempted).
+- `plan` — incremental planner: docs-only/Turbo-only changes need no
+  compiler build; core changes get narrow Bazel targets.
+- `fingerprint` — parallel blake2b tree hash with a path+size+mtime
+  cache; unchanged files skip hashing on warm runs.
+- `contracts` / `catalog` / `deps` / `audit` / `report` — plain-text
+  coverage, examples, BUILD graph, repo health (no compiler needed).
+- AI-agent layer: `ai-scaffold`, `ai-contracts`, `ai-explain`,
+  `lint-rt`, examples + `turbo/docs/AI-AGENT-GUIDE.md` — makes Rattle
+  easier for AI agents to write *with contracts*, never weaker ones.
+- `pr-ready` / `security-scan` / `sync-status` — this PR's own evidence
+  tooling: additive-diff proof, secret/dangerous-call scan, fork sync.
+- CI (`.github/workflows/turbo-ci.yml`) proving the layer on Python
+  3.10 + 3.12 in about a minute, plus PR/issue templates.
+
+## Additive guarantee
+
+`pr-ready` diffs against the pinned upstream commit and FAILs if any
+path under `antt/`, `rattle/`, `x86-model/`, `skills/`, or the upstream
+root files (`AGENTS.md`, `CLAUDE.md`, `LICENSE`, `NOTICE`, `README.md`)
+is added, modified, deleted, or renamed. Local scorecard at generation
+time: **{data['verdict']}** ({data['pass']} PASS / {data['warn']} WARN /
+{data['fail']} FAIL).
+
+{check_lines}
+
+## Test evidence (measured locally, reproducible)
+
+- `python3 -m unittest discover -s turbo/tests -v` — full Turbo suite
+  (author: paste the run summary / CI link here before submitting).
+- `python3 turbo/rattle_turbo.py selftest` — {st['passed']} passed,
+  {st['failed']} failed at generation time.
+- `python3 turbo/rattle_turbo.py security-scan` —
+  {data['security']['finding_count']} findings
+  ({data['security']['allowed_count']} explicitly allowed, commented
+  shell invocations for user-typed local commands).
+- `python3 turbo/rattle_turbo.py bench-self` — fixture fingerprint
+  cold/warm numbers; see `turbo/docs/BENCHMARKS.md` for methodology.
+  Workflow speed only; no compiler-speed claim.
+
+## How to review
+
+1. Confirm the diff is additive-only (Files changed tab, or run
+   `pr-ready` locally).
+2. Skim `TURBO.md` for honest framing: upstream is a research preview,
+   not security audited; verified core untouched.
+3. Run the test command above; check CI is green.
+4. Suggested split if preferred: (1) CI + templates, (2) `turbo/`
+   tooling, (3) docs — see `turbo/docs/UPSTREAM-PR.md`.
+
+## Honest limits
+
+Zero dependencies (Python 3.10+ stdlib). Does not build or speed up
+the compiler itself. Heuristic text scans are labelled as such, not
+proofs. Happy to split, rename, or drop parts per maintainer preference.
+"""
+
+
+def cmd_pr_ready(args) -> int:
+    root = find_root(Path(args.root) if args.root else None)
+    data = pr_ready(root)
+    if args.write_pr_body:
+        Path(args.write_pr_body).write_text(pr_body(root, data),
+                                            encoding="utf-8")
+        data["pr_body_written"] = args.write_pr_body
+    lines = [f"Rattle Turbo {VERSION} ({EDITION}) - pr-ready",
+             f"Fork {data['fork']} vs pinned {data['based_on']} @ "
+             f"{data['pinned_commit'][:12]}",
+             f"Verdict: {data['verdict']}  ({data['pass']} PASS / "
+             f"{data['warn']} WARN / {data['fail']} FAIL)", ""]
+    lines += [f"  [{c['status']}] {c['name']:<22} {c['detail']}"
+              for c in data["checks"]]
+    if args.write_pr_body:
+        lines.append(f"PR body written: {args.write_pr_body}")
+    lines.append(data["note"])
+    emit(data, args.json, "\n".join(lines))
+    return 1 if data["verdict"] == "NOT-READY" else 0
+
+
+_LAYOUT_NOTES = {
+    "antt": "AnTT proof assistant (Rust/Cargo); bootstraps the compiler",
+    "rattle": "Rattle compiler + library + examples/tests (Bazel)",
+    "x86-model": "formal x86 model (Lean/AnTT)",
+    "skills": "upstream agent skills (read matching SKILL.md first)",
+    "turbo": "Rattle Turbo additive layer (this tool, Python stdlib)",
+    ".github": "CI workflows + PR/issue templates (Turbo additions)",
+}
+
+
+def explain(root: Path, max_files: int = 100000) -> dict:
+    """Bounded project map. Honest when core dirs are missing."""
+    root = Path(root)
+    by_ext: dict[str, int] = {}
+    top: dict[str, dict] = {}
+    total = total_bytes = 0
+    truncated = False
+    for rel, path in iter_files(root):
+        total += 1
+        if total > max_files:
+            truncated = True
+            break
+        try:
+            size = path.stat().st_size
+        except OSError:
+            size = 0
+        total_bytes += size
+        ext = path.suffix.lower() or "(none)"
+        by_ext[ext] = by_ext.get(ext, 0) + 1
+        head = rel.split("/")[0] if "/" in rel else "(root)"
+        slot = top.setdefault(head, {"files": 0, "bytes": 0})
+        slot["files"] += 1
+        slot["bytes"] += size
+    core = core_status(root)
+    layout = []
+    for name in sorted(top, key=lambda n: -top[n]["files"]):
+        layout.append({"path": name, "files": top[name]["files"],
+                       "bytes": top[name]["bytes"],
+                       "human": human_bytes(top[name]["bytes"]),
+                       "note": _LAYOUT_NOTES.get(name, "")})
+    return {
+        "tool": "rattle-turbo", "version": VERSION, "edition": EDITION,
+        "root": str(root), "total_files": total,
+        "total_bytes": total_bytes, "human": human_bytes(total_bytes),
+        "truncated": truncated, "max_files": max_files,
+        "core_dirs": core, "core_complete": all(core.values()),
+        "layout": layout,
+        "top_extensions": dict(sorted(by_ext.items(),
+                                      key=lambda kv: -kv[1])[:15]),
+        "where_things_live": {
+            "compiler": "rattle/ (build output: rattle/build/rattle)",
+            "antt": "antt/ (Cargo; musl target needed to bootstrap)",
+            "x86_model": "x86-model/ (Lean lake build)",
+            "turbo": "turbo/rattle_turbo.py (this CLI)",
+            "docs_first": ["README.md", "AGENTS.md", "TURBO.md",
+                           "rattle/README.md#building-from-source"],
+        },
+        "first_commands": [
+            "python3 turbo/rattle_turbo.py doctor",
+            "python3 turbo/rattle_turbo.py quickstart",
+            "python3 turbo/rattle_turbo.py upstream-status",
+            "python3 turbo/rattle_turbo.py plan --files README.md",
+            "python3 -m unittest discover -s turbo/tests -v",
+        ],
+        "note": ("Counts are bounded and skip .git/build outputs. "
+                 + ("" if all(core.values()) else
+                    "Core dirs missing here: this looks like the "
+                    "additive package dir, not the full fork checkout.")),
+    }
+
+
+def cmd_explain(args) -> int:
+    root = find_root(Path(args.root) if args.root else None)
+    data = explain(root, max_files=args.max_files)
+    lines = [f"Rattle Turbo {VERSION} ({EDITION}) - explain",
+             f"Root: {data['root']}",
+             f"Files: {data['total_files']} ({data['human']})"
+             + (" [truncated at bound]" if data["truncated"] else ""),
+             "Core dirs: " + ", ".join(
+                 f"{d}/={'present' if ok else 'MISSING'}"
+                 for d, ok in data["core_dirs"].items()),
+             "", "Layout (by file count):"]
+    lines += [f"  {e['path']:<14} {e['files']:>7} files  {e['human']:>10}"
+              + (f"  - {e['note']}" if e["note"] else "")
+              for e in data["layout"]]
+    lines += ["", "Top extensions: "
+              + ", ".join(f"{k}={v}" for k, v in
+                          list(data["top_extensions"].items())[:10]),
+              "", "Where things live:"]
+    lines += [f"  {k}: {v}" for k, v in data["where_things_live"].items()
+              if isinstance(v, str)]
+    lines += ["", "First commands:"]
+    lines += [f"  $ {c}" for c in data["first_commands"]]
+    lines.append(data["note"])
+    emit(data, args.json, "\n".join(lines))
+    return 0
+
+
+def sync_status(root: Path) -> dict:
+    """Fork ahead/behind vs pin + upstream remote. Offline; prints the
+    sync commands, never executes them, never fetches."""
+    root = Path(root)
+    lock, _ = load_lock(root)
+    pinned = lock.get("commit") or PINNED_COMMIT
+    head = _git(root, "rev-parse", "HEAD")
+    branch = _git(root, "rev-parse", "--abbrev-ref", "HEAD")
+    remotes: dict[str, str] = {}
+    for line in _git_lines(root, "remote", "-v") or []:
+        parts = line.split()
+        if len(parts) >= 2 and parts[0] not in remotes:
+            remotes[parts[0]] = parts[1]
+    upstream_remote = next(
+        (name for name, url in remotes.items()
+         if name == "upstream" or "anthropics/rattle" in url), None)
+
+    def count(rng: str) -> int | None:
+        out = _git(root, "rev-list", "--count", rng)
+        return int(out) if out and out.isdigit() else None
+
+    ahead = count(f"{pinned}..HEAD") if head else None
+    behind = count(f"HEAD..{pinned}") if head else None
+    upstream_ref = (f"{upstream_remote}/main" if upstream_remote else None)
+    up_ahead = count(f"{upstream_ref}..HEAD") if upstream_ref and head else None
+    up_behind = count(f"HEAD..{upstream_ref}") if upstream_ref and head else None
+    if head is None:
+        relation = "unknown (no git / not a checkout / no commits)"
+    elif ahead is None:
+        relation = ("pinned commit not in local objects; fetch upstream "
+                    "to compare (commands below)")
+    else:
+        relation = (f"{ahead} commit(s) ahead of pin, {behind} behind pin")
+    instructions = [
+        "# Sync this fork with upstream (run yourself; Turbo never fetches):",
+        "git remote add upstream https://github.com/anthropics/rattle.git"
+        "  # once, if 'upstream' remote is missing",
+        "git fetch upstream",
+        "git checkout main",
+        "git merge upstream/main   # or: git rebase upstream/main",
+        "# then update the pin in turbo/upstream.lock.json, note it in",
+        "# CHANGELOG-TURBO.md, and run: python3 turbo/rattle_turbo.py pr-ready",
+        "git push origin main",
+    ]
+    return {
+        "tool": "rattle-turbo", "version": VERSION, "edition": EDITION,
+        "root": str(root), "fork": FORK_REPO, "based_on": UPSTREAM_REPO,
+        "pinned_commit": pinned, "local_head": head, "branch": branch,
+        "remotes": remotes, "upstream_remote": upstream_remote,
+        "ahead_of_pin": ahead, "behind_pin": behind,
+        "ahead_of_upstream_main": up_ahead,
+        "behind_upstream_main": up_behind,
+        "relation": relation, "sync_instructions": instructions,
+        "network_used": False, "executed_anything": False,
+    }
+
+
+def cmd_sync_status(args) -> int:
+    root = find_root(Path(args.root) if args.root else None)
+    data = sync_status(root)
+    lines = [f"Rattle Turbo {VERSION} ({EDITION}) - sync-status",
+             f"Fork {data['fork']}  branch={data['branch'] or '-'}  "
+             f"HEAD={(data['local_head'] or 'unknown')[:12]}",
+             f"Pinned upstream: {data['pinned_commit'][:12]}  "
+             f"Relation: {data['relation']}",
+             f"Remotes: {data['remotes'] or 'none'}",
+             f"Upstream remote: {data['upstream_remote'] or 'MISSING'}",
+             "", "Next steps (printed only, not executed):"]
+    lines += [f"  {c}" for c in data["sync_instructions"]]
+    emit(data, args.json, "\n".join(lines))
+    return 0
+
+
+def bench_self(files: int = 2000, file_bytes: int = 2048,
+               rt_files: int = 50) -> dict:
+    """Measured fixture bench: fingerprint cold vs warm + contracts.
+
+    Generates a deterministic temp tree, so numbers are comparable
+    run-to-run on the same machine. Fixture numbers only - not a
+    compiler benchmark and not an upstream-tree measurement.
+    """
+    with tempfile.TemporaryDirectory(prefix="rattle-turbo-bench-") as td:
+        fx = Path(td)
+        for i in range(files):
+            d = fx / f"pkg{i % 20:02d}"
+            d.mkdir(exist_ok=True)
+            seed = f"file-{i:06d}-".encode()
+            (d / f"f{i:06d}.txt").write_bytes(
+                (seed * (file_bytes // len(seed) + 1))[:file_bytes])
+        for i in range(rt_files):
+            d = fx / "rattle" / "examples"
+            d.mkdir(parents=True, exist_ok=True)
+            (d / f"ex{i:03d}.rt").write_text(
+                "fn main() requires true ensures true { }\n"
+                "fn helper() { }\n", encoding="utf-8")
+        cold = fingerprint(fx, jobs=0)
+        warm = fingerprint(fx, jobs=0)
+        t0 = time.perf_counter()
+        con = contracts(fx)
+        contracts_s = round(time.perf_counter() - t0, 4)
+    speedup = (round(cold["seconds"] / warm["seconds"], 2)
+               if warm["seconds"] > 0 else None)
+    return {
+        "tool": "rattle-turbo", "version": VERSION, "edition": EDITION,
+        "fixture": {"files": files, "file_bytes": file_bytes,
+                    "rt_files": rt_files,
+                    "total_bytes": files * file_bytes},
+        "machine": {"os": platform.system(),
+                    "cpu_count": os.cpu_count(),
+                    "python": platform.python_version()},
+        "fingerprint_cold": cold, "fingerprint_warm": warm,
+        "warm_speedup_x": speedup,
+        "contracts": {"seconds": contracts_s, "files": con["files"],
+                      "functions": con["functions"],
+                      "coverage": con["contract_coverage"]},
+        "note": ("Generated-fixture measurement on this machine. Warm run "
+                 "skips hashing unchanged files via path+size+mtime_ns "
+                 "cache. Not a Rattle compiler benchmark."),
+    }
+
+
+def cmd_bench_self(args) -> int:
+    data = bench_self(files=args.files, file_bytes=args.file_bytes)
+    c, w = data["fingerprint_cold"], data["fingerprint_warm"]
+    lines = [f"Rattle Turbo {VERSION} ({EDITION}) - bench-self "
+             f"(fixture: {data['fixture']['files']} files x "
+             f"{data['fixture']['file_bytes']} B + "
+             f"{data['fixture']['rt_files']} .rt)",
+             f"Machine: {data['machine']['os']}, "
+             f"{data['machine']['cpu_count']} CPUs, "
+             f"Python {data['machine']['python']}",
+             "",
+             f"  {'step':<22} {'seconds':>9} {'files':>7} {'cache hits':>11}",
+             f"  {'fingerprint cold':<22} {c['seconds']:>9} "
+             f"{c['files']:>7} {c['cache_hits']:>11}",
+             f"  {'fingerprint warm':<22} {w['seconds']:>9} "
+             f"{w['files']:>7} {w['cache_hits']:>11}",
+             f"  {'contracts scan':<22} {data['contracts']['seconds']:>9} "
+             f"{data['contracts']['files']:>7} {'-':>11}",
+             "",
+             f"Warm speedup: {data['warm_speedup_x']}x   "
+             f"cache hit rate: {w['cache_hit_rate']}",
+             data["note"]]
+    emit(data, args.json, "\n".join(lines))
+    return 0
+
+
+
+# --------------------------------------------------------------------------
+# AI-agent layer (v5.0.0): ai-scaffold / ai-contracts / ai-explain /
+# lint-rt. Template + heuristic based, offline, deterministic.
+# NO LLM is involved and none is claimed. The goal is narrow and
+# honest: make it easy for an AI agent (or a beginner) to write Rattle
+# *with* contracts, and hard to silently write it without them.
+# Nothing here proves anything; only the upstream compiler/prover can.
+# --------------------------------------------------------------------------
+
+_IDENT_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+_FN_LINE_RE = re.compile(r"\bfn\s+([A-Za-z_][A-Za-z0-9_]*)\s*\(")
+
+
+def parse_rt_functions(text: str) -> list[dict]:
+    """Heuristic .rt function map: name, 1-based line, contract flags.
+
+    A function segment runs from its `fn` to the next `fn` (or EOF);
+    requires/ensures/#[total]/unsafe are searched inside the segment.
+    Plain-text heuristic, labelled as such everywhere it is used.
+    """
+    starts = [(m.start(), m.group(1)) for m in _FN_LINE_RE.finditer(text)]
+    out = []
+    for i, (pos, name) in enumerate(starts):
+        end = starts[i + 1][0] if i + 1 < len(starts) else len(text)
+        seg = text[pos:end]
+        line = text.count("\n", 0, pos) + 1
+        end_line = text.count("\n", 0, end) + 1
+        out.append({
+            "name": name, "line": line, "end_line": end_line,
+            "length_lines": max(1, end_line - line),
+            "has_requires": bool(_CONTRACT_RES["requires"].search(seg)),
+            "has_ensures": bool(_CONTRACT_RES["ensures"].search(seg)),
+            "has_total": bool(_CONTRACT_RES["total"].search(seg)),
+            "has_unsafe": bool(_CONTRACT_RES["unsafe"].search(seg)),
+            "has_contract": bool(_CONTRACT_RES["requires"].search(seg)
+                                 or _CONTRACT_RES["ensures"].search(seg)),
+        })
+    return out
+
+
+def ai_scaffold(name: str, description: str = "", params: str = "",
+                returns: str = "") -> dict:
+    """Deterministic .rt starter with contract stubs. Template only."""
+    if not _IDENT_RE.match(name or ""):
+        raise ValueError(f"invalid function name: {name!r} "
+                         "(use letters/digits/underscore, not starting "
+                         "with a digit)")
+    if params and not re.fullmatch(r"[A-Za-z0-9_,:\s<>\[\]&]+", params):
+        raise ValueError("params may contain only identifiers, commas, "
+                         "colons, and simple type punctuation")
+    if returns and not re.fullmatch(r"[A-Za-z0-9_<>\[\]& ]+", returns):
+        raise ValueError("returns may contain only a simple type name")
+    desc = (description or f"TODO: describe what {name} must guarantee.").strip()
+    sig = f"fn {name}({params})" + (f" -> {returns}" if returns else "")
+    content = f"""// {name}.rt - generated by Rattle Turbo ai-scaffold v{VERSION}
+// Template-based, offline, deterministic. No LLM was used.
+// UNCOMPILED starter: verify syntax/types against upstream examples
+// (rattle/examples/) and the compiler before relying on this file.
+//
+// Purpose: {desc}
+//
+// Contract discipline (see turbo/docs/AI-AGENT-GUIDE.md):
+// - Replace every TODO below with a real, checkable guarantee.
+// - Never weaken a contract just to make a proof pass.
+// - A contract stub is not a proof; only the compiler/prover proves.
+
+{sig}
+    requires true // TODO: precondition - what must hold on entry?
+    ensures true // TODO: postcondition - what is guaranteed on exit?
+{{
+    // TODO: implement {name} so the ensures clause above holds.
+}}
+
+// Test stub: turn the contract into concrete cases before coding.
+// TODO: add at least one normal case, one boundary case, and one
+// case the requires clause must reject.
+fn test_{name}()
+    requires true // TODO: test precondition
+    ensures true // TODO: expected result, stated precisely
+{{
+    // TODO: call {name} with concrete inputs and check the result.
+}}
+"""
+    return {"tool": "rattle-turbo", "version": VERSION,
+            "name": name, "description": desc, "params": params,
+            "returns": returns, "content": content,
+            "method": "deterministic template; no LLM; uncompiled starter"}
+
+
+def cmd_ai_scaffold(args) -> int:
+    try:
+        data = ai_scaffold(args.name, args.description or "",
+                           args.params or "", args.returns or "")
+    except ValueError as exc:
+        print(f"ai-scaffold: {exc}", file=sys.stderr)
+        return 2
+    if args.out:
+        out = Path(args.out)
+        if out.exists() and not args.force:
+            print(f"ai-scaffold: {out} exists; refusing to overwrite "
+                  "without --force", file=sys.stderr)
+            return 2
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text(data["content"], encoding="utf-8")
+        data = {**data, "written": str(out)}
+        emit(data, args.json,
+             f"Scaffold written: {out} (template starter, uncompiled; "
+             "fill every TODO contract before use)")
+    else:
+        emit(data, args.json, data["content"].rstrip())
+    return 0
+
+
+def ai_contracts(root: Path, max_files: int = 5000) -> dict:
+    """Functions missing contracts + fill-in stub blocks (heuristic)."""
+    root = Path(root)
+    suggestions, scanned, truncated = [], 0, False
+    for rel, path in iter_files(root):
+        if not rel.endswith(".rt"):
+            continue
+        scanned += 1
+        if scanned > max_files:
+            truncated = True
+            break
+        try:
+            text = path.read_text(encoding="utf-8", errors="ignore")
+        except OSError:
+            continue
+        for fn in parse_rt_functions(text):
+            if not fn["has_contract"]:
+                suggestions.append({
+                    "file": rel, "line": fn["line"],
+                    "function": fn["name"],
+                    "stub": (f"// {rel}:{fn['line']} fn {fn['name']}\n"
+                             "    requires true // TODO: precondition\n"
+                             "    ensures true // TODO: postcondition"),
+                })
+    return {"tool": "rattle-turbo", "version": VERSION,
+            "root": str(root), "rt_files_scanned": scanned,
+            "truncated": truncated, "max_files": max_files,
+            "missing_count": len(suggestions), "suggestions": suggestions,
+            "method": ("plain-text heuristic scan; a function counts as "
+                       "contracted when requires/ensures appears before "
+                       "the next fn. Not a proof check.")}
+
+
+def render_ai_contracts(data: dict) -> str:
+    lines = [f"# Contract suggestions - Rattle Turbo v{VERSION}",
+             f"# {data['missing_count']} function(s) missing contracts "
+             f"in {data['rt_files_scanned']} .rt file(s).",
+             f"# {data['method']}",
+             "# Fill each stub with a real guarantee; never weaken a "
+             "contract to pass.", ""]
+    for s in data["suggestions"]:
+        lines += [s["stub"], ""]
+    if not data["suggestions"]:
+        lines.append("# None - every scanned function has a contract.")
+    return "\n".join(lines).rstrip() + "\n"
+
+
+def _emit_ai_contracts(root: Path, args) -> int:
+    data = ai_contracts(root, max_files=getattr(args, "max_files", 5000))
+    text = render_ai_contracts(data)
+    if getattr(args, "out", None):
+        Path(args.out).write_text(text, encoding="utf-8")
+        data = {**data, "written": args.out}
+        emit(data, args.json,
+             f"{data['missing_count']} suggestion(s) written: {args.out}")
+    else:
+        emit(data, args.json, text.rstrip())
+    return 0
+
+
+def cmd_ai_contracts(args) -> int:
+    root = find_root(Path(args.root) if args.root else None)
+    return _emit_ai_contracts(root, args)
+
+
+def ai_explain(path: Path) -> dict:
+    """Plain-language structure map of one .rt file (heuristic)."""
+    path = Path(path)
+    text = path.read_text(encoding="utf-8", errors="ignore")
+    fns = parse_rt_functions(text)
+    imports = []
+    for lineno, line in enumerate(text.splitlines(), 1):
+        stripped = line.strip()
+        if re.match(r"(import|use|mod)\b", stripped) or "//library/" in line:
+            imports.append({"line": lineno, "text": stripped[:160]})
+    with_c = sum(1 for f in fns if f["has_contract"])
+    return {
+        "tool": "rattle-turbo", "version": VERSION, "file": str(path),
+        "lines": len(text.splitlines()), "function_count": len(fns),
+        "functions": fns, "imports_or_targets": imports,
+        "functions_with_contracts": with_c,
+        "functions_missing_contracts": [f["name"] for f in fns
+                                        if not f["has_contract"]],
+        "contract_coverage": round(with_c / len(fns), 4) if fns else None,
+        "summary": (f"{len(fns)} function(s), {with_c} with contracts, "
+                    f"{len(fns) - with_c} missing; "
+                    f"{len(imports)} import/target line(s) detected."),
+        "method": "plain-text heuristic; not a compiler parse or proof",
+    }
+
+
+def cmd_ai_explain(args) -> int:
+    path = Path(args.file)
+    if not path.is_file():
+        print(f"ai-explain: file not found: {path}", file=sys.stderr)
+        return 2
+    data = ai_explain(path)
+    lines = [f"Rattle Turbo {VERSION} - ai-explain: {data['file']}",
+             data["summary"], ""]
+    for f in data["functions"]:
+        marks = ",".join(k.replace("has_", "") for k in
+                         ("has_requires", "has_ensures", "has_total",
+                          "has_unsafe") if f[k]) or "NO CONTRACT"
+        lines.append(f"  line {f['line']:<5} fn {f['name']} "
+                     f"({f['length_lines']} lines) [{marks}]")
+    if data["imports_or_targets"]:
+        lines += ["", "Imports/targets detected:"]
+        lines += [f"  line {i['line']}: {i['text']}"
+                  for i in data["imports_or_targets"]]
+    if data["functions_missing_contracts"]:
+        lines += ["", "Missing contracts: "
+                  + ", ".join(data["functions_missing_contracts"])
+                  + "  (run: ai-contracts for fill-in stubs)"]
+    lines.append(f"({data['method']})")
+    emit(data, args.json, "\n".join(lines))
+    return 0
+
+
+def lint_rt(root: Path, max_files: int = 5000,
+            max_fn_lines: int = 80) -> dict:
+    """Style/quality lint for .rt files. Exit 0 clean, 1 findings."""
+    root = Path(root)
+    findings, scanned, truncated = [], 0, False
+    targets = [root] if root.is_file() else None
+    if targets is not None:
+        items = [(root.name, root)]
+    else:
+        items = [(rel, p) for rel, p in iter_files(root)
+                 if rel.endswith(".rt")]
+    for rel, path in items:
+        scanned += 1
+        if scanned > max_files:
+            truncated = True
+            break
+        try:
+            text = path.read_text(encoding="utf-8", errors="ignore")
+        except OSError:
+            continue
+        for fn in parse_rt_functions(text):
+            if not fn["has_contract"]:
+                findings.append({"file": rel, "line": fn["line"],
+                                 "rule": "missing-contract",
+                                 "detail": f"fn {fn['name']} has no "
+                                           "requires/ensures"})
+            if fn["length_lines"] > max_fn_lines:
+                findings.append({"file": rel, "line": fn["line"],
+                                 "rule": "long-function",
+                                 "detail": f"fn {fn['name']} spans "
+                                           f"{fn['length_lines']} lines "
+                                           f"(limit {max_fn_lines})"})
+        for lineno, line in enumerate(text.splitlines(), 1):
+            if TODO_RE.search(line):
+                findings.append({"file": rel, "line": lineno,
+                                 "rule": "todo-marker",
+                                 "detail": "TODO/FIXME/HACK/XXX present"})
+            if "\t" in line:
+                findings.append({"file": rel, "line": lineno,
+                                 "rule": "tab-indent",
+                                 "detail": "tab character; use spaces"})
+            if line != line.rstrip():
+                findings.append({"file": rel, "line": lineno,
+                                 "rule": "trailing-whitespace",
+                                 "detail": "trailing whitespace"})
+    findings.sort(key=lambda f: (f["file"], f["line"], f["rule"]))
+    return {"tool": "rattle-turbo", "version": VERSION,
+            "root": str(root), "rt_files_scanned": scanned,
+            "truncated": truncated, "max_fn_lines": max_fn_lines,
+            "findings": findings, "finding_count": len(findings),
+            "ok": not findings,
+            "note": "heuristic lint; exit 0 = clean, 1 = findings"}
+
+
+def cmd_lint_rt(args) -> int:
+    root = Path(args.root) if args.root else find_root(None)
+    if args.root and Path(args.root).is_file():
+        root = Path(args.root)
+    data = lint_rt(root, max_files=args.max_files,
+                   max_fn_lines=args.max_fn_lines)
+    lines = [f"Rattle Turbo {VERSION} - lint-rt: "
+             f"{data['rt_files_scanned']} .rt file(s), "
+             f"{data['finding_count']} finding(s)"]
+    lines += [f"  {f['file']}:{f['line']} [{f['rule']}] {f['detail']}"
+              for f in data["findings"][:100]]
+    lines.append("CLEAN" if data["ok"] else "FINDINGS PRESENT")
+    lines.append(data["note"])
+    emit(data, args.json, "\n".join(lines))
+    return 0 if data["ok"] else 1
+
+
 # --------------------------------------------------------------------------
 # CLI
 # --------------------------------------------------------------------------
@@ -1418,7 +2432,7 @@ def cmd_quickstart(args) -> int:
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         prog="rattle-turbo",
-        description="Rattle Turbo - Fork Upgrade v4.0.0: faster workflow around the "
+        description="Rattle Turbo - Fork Upgrade v5.0.0 (Upstream-PR-Ready): faster workflow around the "
                     "verified Rattle core (which is left 100% untouched).")
     p.add_argument("--version", action="version", version=f"rattle-turbo {VERSION}")
     sub = p.add_subparsers(dest="command", required=True)
@@ -1473,7 +2487,13 @@ def build_parser() -> argparse.ArgumentParser:
     common(sp); sp.set_defaults(func=cmd_audit)
 
     sp = sub.add_parser("contracts", help="proof-contract coverage scan of .rt files")
-    common(sp); sp.set_defaults(func=cmd_contracts)
+    common(sp)
+    sp.add_argument("--suggest", action="store_true",
+                    help="emit fill-in contract stubs for functions "
+                         "missing contracts (same as ai-contracts)")
+    sp.add_argument("--out", help="with --suggest, write suggestions here")
+    sp.add_argument("--max-files", type=int, default=5000)
+    sp.set_defaults(func=cmd_contracts)
 
     sp = sub.add_parser("catalog", help="list examples/ + tests/programs/ entries")
     common(sp); sp.set_defaults(func=cmd_catalog)
@@ -1503,6 +2523,89 @@ def build_parser() -> argparse.ArgumentParser:
 
     sp = sub.add_parser("quickstart", help="prerequisites + first commands")
     common(sp); sp.set_defaults(func=cmd_quickstart)
+
+    sp = sub.add_parser("pr-ready",
+                        help="upstream-PR scorecard: additive diff proof, "
+                             "security scan, license/tests/CI checks")
+    common(sp)
+    sp.add_argument("--write-pr-body", metavar="PATH",
+                    help="also write a professional upstream PR "
+                         "description to PATH")
+    sp.set_defaults(func=cmd_pr_ready)
+
+    sp = sub.add_parser("security-scan",
+                        help="hardcoded-secret + dangerous-call scan "
+                             "(exit 0 clean, 1 findings)")
+    common(sp)
+    sp.add_argument("--scope", choices=("turbo", "root"), default="turbo",
+                    help="scan turbo/ layer (default) or whole tree")
+    sp.add_argument("--max-files", type=int, default=20000,
+                    help="bound on files seen (default 20000)")
+    sp.set_defaults(func=cmd_security_scan)
+
+    sp = sub.add_parser("explain", help="project map: layout, core dirs, "
+                                        "file counts, first commands")
+    common(sp)
+    sp.add_argument("--max-files", type=int, default=100000,
+                    help="bound on files counted (default 100000)")
+    sp.set_defaults(func=cmd_explain)
+
+    sp = sub.add_parser("sync-status",
+                        help="fork ahead/behind vs pin + upstream remote "
+                             "(offline; prints sync commands)")
+    common(sp); sp.set_defaults(func=cmd_sync_status)
+
+    sp = sub.add_parser("bench-self",
+                        help="measured fixture bench: fingerprint "
+                             "cold/warm + contracts scan")
+    sp.add_argument("--root", help="accepted for consistency; fixture "
+                                   "is generated in a temp dir")
+    sp.add_argument("--json", action="store_true",
+                    help="machine-readable JSON output")
+    sp.add_argument("--files", type=int, default=2000,
+                    help="fixture file count (default 2000)")
+    sp.add_argument("--file-bytes", type=int, default=2048,
+                    help="fixture file size in bytes (default 2048)")
+    sp.set_defaults(func=cmd_bench_self)
+
+    sp = sub.add_parser("ai-scaffold",
+                        help="template .rt starter with contract stubs "
+                             "(offline, deterministic, no LLM)")
+    sp.add_argument("--name", required=True, help="function name")
+    sp.add_argument("--description", default="",
+                    help="plain-language purpose of the function")
+    sp.add_argument("--params", default="",
+                    help='e.g. "a: i64, b: i64"')
+    sp.add_argument("--returns", default="", help="return type, e.g. i64")
+    sp.add_argument("--out", help="write to this .rt file (default stdout)")
+    sp.add_argument("--force", action="store_true",
+                    help="allow overwriting --out if it exists")
+    sp.add_argument("--json", action="store_true")
+    sp.set_defaults(func=cmd_ai_scaffold)
+
+    sp = sub.add_parser("ai-contracts",
+                        help="contract stub suggestions for functions "
+                             "missing contracts (heuristic)")
+    common(sp)
+    sp.add_argument("--out", help="write suggestions to this file")
+    sp.add_argument("--max-files", type=int, default=5000)
+    sp.set_defaults(func=cmd_ai_contracts)
+
+    sp = sub.add_parser("ai-explain",
+                        help="explain one .rt file: functions, contracts, "
+                             "imports (plain language + --json)")
+    sp.add_argument("file", help="path to a .rt file")
+    sp.add_argument("--json", action="store_true")
+    sp.set_defaults(func=cmd_ai_explain)
+
+    sp = sub.add_parser("lint-rt",
+                        help="lint .rt files: missing contracts, TODOs, "
+                             "long functions, tabs/trailing space "
+                             "(exit 0 clean, 1 findings)")
+    common(sp)
+    sp.add_argument("--max-files", type=int, default=5000)
+    sp.add_argument("--max-fn-lines", type=int, default=80)
+    sp.set_defaults(func=cmd_lint_rt)
 
     sp = sub.add_parser("version", help="print version")
     sp.set_defaults(func=lambda a: (print(f"rattle-turbo {VERSION}"), 0)[1])

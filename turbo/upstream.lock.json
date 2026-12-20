@@ -2,11 +2,11 @@
   "based_on": "anthropics/rattle",
   "commit": "3237c1496bb7566637d2bacf51c67d8c984d4e56",
   "copyright": "Copyright 2026 Anthropic PBC (upstream); Turbo layer Copyright 2026 Shiboshree Roy",
-  "edition": "Fork Upgrade v4.0.0",
+  "edition": "Fork Upgrade v5.0.0",
   "fork": "shiboshreeroydev/rattle",
   "license": "Apache-2.0",
   "name": "rattle-turbo",
-  "note": "This repository IS a GitHub fork of anthropics/rattle (shiboshreeroydev/rattle), pinned to the upstream 'Initial release' commit above. This supersedes the standalone-repository note for this repo only; the separate standalone edition remains at github.com/shiboshreeroydev/rattle-turbo. The Turbo layer is purely additive (TURBO.md, CHANGELOG-TURBO.md, turbo/, .github/workflows/turbo-ci.yml) and does not modify the verified upstream core (antt/, rattle/, x86-model/, skills/, LICENSE, NOTICE, README.md).",
+  "note": "This repository IS a GitHub fork of anthropics/rattle (shiboshreeroydev/rattle), pinned to the upstream 'Initial release' commit above. The Rattle Turbo layer is purely additive (TURBO.md, CHANGELOG-TURBO.md, CONTRIBUTING-TURBO.md, turbo/, .github/) and does not modify the verified upstream core (antt/, rattle/, x86-model/, skills/, LICENSE, NOTICE, README.md). v5.0.0 'Upstream-PR-Ready' adds pr-ready/security-scan/explain/sync-status/bench-self plus an AI-agent layer (ai-scaffold/ai-contracts/ai-explain/lint-rt). Merging upstream is Anthropic maintainers' decision; no endorsement is claimed.",
   "pinned_date": "2026-12-20",
   "repo": "https://github.com/anthropics/rattle.git",
   "upstream_commit_subject": "Initial release"
