@@ -11,13 +11,15 @@ on:
       - "turbo/**"
       - "TURBO.md"
       - "CHANGELOG-TURBO.md"
-      - ".github/workflows/turbo-ci.yml"
+      - "CONTRIBUTING-TURBO.md"
+      - ".github/**"
   pull_request:
     paths:
       - "turbo/**"
       - "TURBO.md"
       - "CHANGELOG-TURBO.md"
-      - ".github/workflows/turbo-ci.yml"
+      - "CONTRIBUTING-TURBO.md"
+      - ".github/**"
   workflow_dispatch:
 
 jobs:
@@ -47,6 +49,22 @@ jobs:
         run: python turbo/rattle_turbo.py upstream-status
       - name: Quickstart smoke
         run: python turbo/rattle_turbo.py quickstart
+      - name: Security scan (own layer must be clean)
+        run: python turbo/rattle_turbo.py security-scan
+      - name: PR-ready scorecard (no FAIL allowed)
+        run: python turbo/rattle_turbo.py pr-ready
+      - name: Explain + sync-status (bounded, offline)
+        run: |
+          python turbo/rattle_turbo.py explain --max-files 5000
+          python turbo/rattle_turbo.py sync-status
+      - name: Bench-self (small fixture)
+        run: python turbo/rattle_turbo.py bench-self --files 200
+      - name: AI layer smoke (scaffold/explain/lint/contracts)
+        run: |
+          python turbo/rattle_turbo.py ai-scaffold --name ci_demo --description "ci smoke" --params "a: i64" --returns i64 --out /tmp/ci_demo.rt
+          python turbo/rattle_turbo.py ai-explain turbo/examples/safe-divide.rt
+          python turbo/rattle_turbo.py lint-rt --root turbo/examples
+          python turbo/rattle_turbo.py ai-contracts --root turbo/examples
       - name: Plan (docs-only + turbo-only fast paths)
         run: |
           python turbo/rattle_turbo.py plan --files README.md
@@ -72,3 +90,6 @@ jobs:
           python turbo/rattle_turbo.py report --root /tmp/turbo-fixture --out /tmp/report.html
           python turbo/rattle_turbo.py watch --root /tmp/turbo-fixture --once
           python turbo/rattle_turbo.py upstream-status --root /tmp/turbo-fixture
+          python turbo/rattle_turbo.py contracts --root /tmp/turbo-fixture --suggest
+          python turbo/rattle_turbo.py explain --root /tmp/turbo-fixture
+          python turbo/rattle_turbo.py lint-rt --root /tmp/turbo-fixture
