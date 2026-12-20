@@ -1,0 +1,74 @@
+name: Rattle Turbo CI
+
+# Fast CI for the additive Turbo layer in this fork of anthropics/rattle.
+# It deliberately does NOT bootstrap the verified Rattle compiler
+# (hours-long upstream build) - it proves the Turbo layer is correct on
+# every push/PR, in about a minute. Upstream core is untouched by Turbo.
+
+on:
+  push:
+    paths:
+      - "turbo/**"
+      - "TURBO.md"
+      - "CHANGELOG-TURBO.md"
+      - ".github/workflows/turbo-ci.yml"
+  pull_request:
+    paths:
+      - "turbo/**"
+      - "TURBO.md"
+      - "CHANGELOG-TURBO.md"
+      - ".github/workflows/turbo-ci.yml"
+  workflow_dispatch:
+
+jobs:
+  turbo:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.10", "3.12"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+          # No cache: pip - this layer is zero-dependency (no
+          # requirements.txt/pyproject.toml), and setup-python fails the
+          # step when cache:pip finds no dependency file to hash.
+      - name: Compile check
+        run: python -m py_compile turbo/rattle_turbo.py turbo/__main__.py turbo/tests/test_rattle_turbo.py
+      - name: Unit tests
+        run: python -m unittest discover -s turbo/tests -v
+      - name: Selftest (smoke, temp fixture)
+        run: python turbo/rattle_turbo.py selftest
+      - name: Doctor (fork layout, PASS/WARN/FAIL)
+        run: python turbo/rattle_turbo.py doctor
+      - name: Upstream status (offline pin vs HEAD)
+        run: python turbo/rattle_turbo.py upstream-status
+      - name: Quickstart smoke
+        run: python turbo/rattle_turbo.py quickstart
+      - name: Plan (docs-only + turbo-only fast paths)
+        run: |
+          python turbo/rattle_turbo.py plan --files README.md
+          python turbo/rattle_turbo.py plan --files turbo/rattle_turbo.py
+      # Tree-scanning smokes run on a small fixture, NOT the full fork
+      # tree (59k files / ~1 GB upstream): CI proves the Turbo layer in
+      # about a minute. Run them with --root . locally when you want
+      # real-tree numbers.
+      - name: Fingerprint/audit/contracts/catalog/deps/report/watch smoke (fixture)
+        run: |
+          mkdir -p /tmp/turbo-fixture/antt /tmp/turbo-fixture/x86-model \
+            /tmp/turbo-fixture/rattle/examples/hello /tmp/turbo-fixture/turbo
+          cp turbo/upstream.lock.json /tmp/turbo-fixture/turbo/
+          printf 'fn main() requires true ensures true { }\n' \
+            > /tmp/turbo-fixture/rattle/examples/hello/main.rt
+          printf 'rattle_library(name = "hello", deps = ["//library/std"])\n' \
+            > /tmp/turbo-fixture/rattle/BUILD.bazel
+          python turbo/rattle_turbo.py fingerprint --root /tmp/turbo-fixture --no-cache
+          python turbo/rattle_turbo.py audit --root /tmp/turbo-fixture
+          python turbo/rattle_turbo.py contracts --root /tmp/turbo-fixture
+          python turbo/rattle_turbo.py catalog --root /tmp/turbo-fixture
+          python turbo/rattle_turbo.py deps --root /tmp/turbo-fixture --dot /tmp/deps.dot
+          python turbo/rattle_turbo.py report --root /tmp/turbo-fixture --out /tmp/report.html
+          python turbo/rattle_turbo.py watch --root /tmp/turbo-fixture --once
+          python turbo/rattle_turbo.py upstream-status --root /tmp/turbo-fixture
