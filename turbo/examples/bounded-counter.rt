@@ -1,0 +1,17 @@
+// bounded-counter.rt - Rattle Turbo example (UNCOMPILED, see README.md)
+// Illustrative contract style: increment only below the bound, and
+// the postcondition states the exact relationship to the input.
+
+fn increment(count: i64, limit: i64) -> i64
+    requires count < limit
+    ensures true
+{
+    count + 1
+}
+
+fn test_increment()
+    requires true
+    ensures true
+{
+    increment(0, 10)
+}

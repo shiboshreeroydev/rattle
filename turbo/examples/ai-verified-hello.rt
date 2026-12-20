@@ -1,0 +1,18 @@
+// ai-verified-hello.rt - Rattle Turbo example (UNCOMPILED, see README.md)
+// The smallest contract-carrying starter an AI agent should produce:
+// every function states what it requires and what it ensures, even
+// when the honest answer is "true" for a trivial entry point.
+
+fn hello() -> i64
+    requires true
+    ensures true
+{
+    42
+}
+
+fn test_hello()
+    requires true
+    ensures true
+{
+    hello()
+}

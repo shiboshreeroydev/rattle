@@ -1,0 +1,17 @@
+// safe-divide.rt - Rattle Turbo example (UNCOMPILED, see README.md)
+// Illustrative contract style: the precondition rules out division
+// by zero, so callers must prove b != 0 before calling.
+
+fn safe_divide(a: i64, b: i64) -> i64
+    requires b != 0
+    ensures true
+{
+    a / b
+}
+
+fn test_safe_divide()
+    requires true
+    ensures true
+{
+    safe_divide(10, 2)
+}
