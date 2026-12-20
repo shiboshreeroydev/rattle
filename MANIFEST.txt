@@ -1,33 +1,39 @@
-Rattle Turbo - Fork Upgrade v4.0.0 - MANIFEST
+Rattle Turbo - Fork Upgrade v5.0.0 "Upstream-PR-Ready" - MANIFEST
 Fork: shiboshreeroydev/rattle (fork of anthropics/rattle)
 Pinned upstream commit: 3237c1496bb7566637d2bacf51c67d8c984d4e56 (Initial release, Apache-2.0)
-Date: 2026-12-20
+Date: 2026-12-20  Author: Shiboshree Roy (@shiboshreeroydev)
 
-Files to ADD to the fork (fork-relative paths). Purely additive:
-no upstream file (AGENTS.md, CLAUDE.md, LICENSE, NOTICE, README.md,
-antt/, rattle/, skills/, x86-model/) is modified or overwritten.
+Full v5 file set in fork-relative paths. Purely additive: no upstream
+file (AGENTS.md, CLAUDE.md, LICENSE, NOTICE, README.md, antt/, rattle/,
+skills/, x86-model/) is modified or overwritten.
 
-SHA-256                                                              Bytes  Path
-da44d5882520d198813e1e73104361c5350a7e1d5fe29deaee59b26acba65b1b      3363  .github/workflows/turbo-ci.yml
-fe5ce035b732a48ca867cd74dcb738781e59538eed3ea019c2308a8b4325307f      2768  CHANGELOG-TURBO.md
-b8fffbd9463fa056ea608051ea274d2d0dfdcaa24da113615fd59a5f2198228f      7194  TURBO.md
-79ba31938c49e98ed0934bd03af71cea360bf1e086b7bcd9a45ecff75fd3d13a      1131  turbo/README.md
-92daceb196f10f5ae1e3444efb2a209a08ba6ee0cc1994f5320818f04312394d       270  turbo/__init__.py
-2a98b225208cdab14a6b83554e233e404b3aa5779e8d437b58108a802a286c57       350  turbo/__main__.py
-f9939f70b619da9482211ab0a545a2b14797fcd70e17d51ca7c8b9c2d2663049      1671  turbo/assets/rattle-turbo-logo.svg
-2554f3ef3ad1ce04bd96a68b8307ea39fc5e3c2d0e3e0efa574f3c9c84fabc42     68066  turbo/rattle_turbo.py
-cce4ab520276ac2d37b855cf5204cc17458f06c0a2836e85809bf2c24b4bfbd4       367  turbo/run-turbo-windows.bat
-51ac37692d4637c06cfde586bee8840962c6dd2c780bfd4680b13d83e7ab378e     13861  turbo/tests/test_rattle_turbo.py
-240c5bb9bb28fc3f4b744b00a497f6194bdfaaa56a8b683bfcb00c3824d92c40       975  turbo/upstream.lock.json
+SHA-256                                                             Bytes  Path
+15948082b9a35591d95e38a964fa980f9cd23a882fde1b47fefbb3832cd8bed5      617  .github/ISSUE_TEMPLATE/bug_report.md
+0d07159d8d008941ff3dd09d09010eca8ef85b2416f55b8e199d7b547d9f3d47      581  .github/ISSUE_TEMPLATE/feature_request.md
+0eeeb0c1549712da081ea1eb34c6cd0c5bafb03ecb10d9f2f95aead1865a5887      952  .github/pull_request_template.md
+8a965d165b4a07a67d34976627374f451b44b629300463ab3f72b88f134651d1     4567  .github/workflows/turbo-ci.yml
+b6706f6f4166028286b5d184c1f12577127561e9b62b4bf93e2cf41143d99351     4819  CHANGELOG-TURBO.md
+ce01cfb93e1d44df732d9e161bf795c3234b992907c8ac459b72e477120aaa3a     2122  CONTRIBUTING-TURBO.md
+fe1e858a2058e367c0900ca893945c3c618f1a701b45973f123cc87191da8bc4    10189  TURBO.md
+90859e05df7da23c773491d09c67f0c7425069e672444bcf894d37518191201a     1389  turbo/README.md
+faf71cb09bf186b6eefebd9982cb1bec3c16139cc9b62ed70d4eb3962a855463      270  turbo/__init__.py
+2a98b225208cdab14a6b83554e233e404b3aa5779e8d437b58108a802a286c57      350  turbo/__main__.py
+f9939f70b619da9482211ab0a545a2b14797fcd70e17d51ca7c8b9c2d2663049     1671  turbo/assets/rattle-turbo-logo.svg
+c2af27b5eb4f398a8ec3f7e0e5c8ea70ee17a162673693eb2703e7bfcefede8c     3297  turbo/docs/AI-AGENT-GUIDE.md
+4d20a35fbb1096ca45844baaa60985f9a33324fee9fd0c19beaad6ddb4a94d27     2128  turbo/docs/BENCHMARKS.md
+9d484fb1c84c191295b2cecc72857d34ce820d377b69051565b3dcfd4d0010a9     2717  turbo/docs/LANGUAGE-ROADMAP.md
+d812ecdb544c110df3e145cd1f75372355ddac440bfffd133fa23f47b3e90792     1214  turbo/docs/ROADMAP.md
+a5e7c46d6b13be872ea1af88e15c998feb4e7c32c6eebf4b00036167e1205aca     3929  turbo/docs/UPSTREAM-PR.md
+9a8bb6c46a88adf3c0d878163cd308bc820fd510f52a32e576f8ea70833718cb     1456  turbo/examples/README.md
+4a4fd46dd9ceeaa23cc60a9794334fa013a7f9fa9bd4f781e99a31d4c7e588af      409  turbo/examples/ai-verified-hello.rt
+c42a89ce1e6b086527bd0066b841ac004f81e91884c3dded8467933358f35638      394  turbo/examples/bounded-counter.rt
+647f4cabd44f818059fd51710af2b92ec4a071031591f2527f5d7fe0f658bcb6      369  turbo/examples/safe-divide.rt
+f3abca04898a610507e692deae68ff28857426c737eda2c97005160af90c1480   119527  turbo/rattle_turbo.py
+7a21c67d7b60c2387a6bf9b8eecfb025f6883c439f07419b48875b634c0c18aa      367  turbo/run-turbo-windows.bat
+6e6a078ed157223445d76731cb7efea833934285243591c16e23d355592c5d04    29830  turbo/tests/test_rattle_turbo.py
+89750bbd583b7648f84b8dfc670a50d9443fe77c3807a263b8173831e1d3b318     1067  turbo/upstream.lock.json
 
-Listed files: 11   Total bytes (listed): 100016
-Plus this MANIFEST.txt itself (its own SHA-256 cannot list itself;
-verify it via the zip SHA-256 reported at delivery).
-Total files to upload including MANIFEST.txt: 12
-
-Upload: add these paths at the fork root, preserving folders
-(.github/workflows/, turbo/, turbo/tests/, turbo/assets/).
-Then verify: python3 turbo/rattle_turbo.py doctor
-             python3 turbo/rattle_turbo.py upstream-status
-             python3 turbo/rattle_turbo.py selftest
-             python3 -m unittest discover -s turbo/tests -v
+Listed files: 24   Total bytes (listed): 194231
+Plus this MANIFEST.txt itself (cannot hash itself) and
+UPLOAD-MANIFEST.txt (upload guide; do not upload that file).
+Total v5 set files including MANIFEST.txt: 25
